@@ -20,10 +20,23 @@ jobs:
         run: |
           v=$(python -c "import tomllib;print(tomllib.load(open('pyproject.toml','rb'))['tool']['poetry']['version'])")
           test "ajna-$v" = "$GITHUB_REF_NAME" || { echo "tag $GITHUB_REF_NAME does not match version $v"; exit 1; }
-      - name: Upstream's unit tests, in upstream's locked environment
+      - name: Upstream's unit tests on this build
+        # Upstream's locked environment (poetry install --all-extras) no longer builds: pyspark 3.5.6
+        # has no wheel here. So: the extras the unit tests import, current versions. The tests
+        # deselected below fail the same way on the unpatched tag pyiceberg-0.10.0 in this
+        # environment (newer pyparsing, pyarrow, kerberos); checked 2026-12-26: tag 2937 passed,
+        # this branch 2941 passed, the same 5 failures.
         run: |
-          make install
-          make test PYTEST_ARGS="-q -p no:cacheprovider"
+          python -m pip install -q -e ".[pyarrow,pandas,duckdb,snappy,hive,s3fs,glue,adlfs,dynamodb,zstandard,sql-sqlite,gcsfs,rest-sigv4,pyiceberg-core]" \
+            pytest==7.4.4 pytest-lazy-fixture==0.6.3 fastavro==1.12.0 requests-mock==1.12.1 "moto[server]>=5.0.2,<6" pytest-mock==3.14.1 typing-extensions
+          python -m pytest tests/ -m "(unmarked or parametrize) and not integration" -q -p no:cacheprovider -o filterwarnings=ignore \
+            --ignore tests/integration --ignore tests/table/test_datafusion.py --ignore tests/table/test_upsert.py \
+            --ignore tests/catalog/test_bigquery_metastore.py \
+            --deselect "tests/catalog/test_hive.py::test_create_hive_client_with_kerberos" \
+            --deselect "tests/catalog/test_hive.py::test_create_hive_client_with_kerberos_using_context_manager" \
+            --deselect "tests/expressions/test_parser.py::test_quoted_column_with_dots" \
+            --deselect "tests/io/test_pyarrow.py::test_read_map" \
+            --deselect "tests/io/test_pyarrow.py::test_projection_maps_of_structs"
       - name: Build the source package
         run: |
           python -m pip install -q build
